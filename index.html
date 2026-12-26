@@ -1184,6 +1184,7 @@ let verBusca='';
 async function verNuvem(q,extra){if(verBusca===q)return;verBusca=q;S.ver=Object.assign({busca:true,q},extra||{});render();
  let rec=null,erro=false;try{rec=await nuvemLer(q)}catch(e){erro=true}verBusca='';
  if(S.verQ&&S.verQ!==q&&!(extra&&extra.arq))return;
+ const loc=S.db.rels.find(r=>extra&&extra.arq?r.hash===extra.h:r.codigo===q);if(loc){S.ver={doc:loc};render();return}
  if(rec&&extra&&extra.arq&&rec.hash!==extra.h)rec=null;
  S.ver=rec?{nuvem:Object.assign({codigo:q},rec)}:Object.assign({nf:true,q,erro},extra||{});render()}
 function verifNuvem(d){const rev=d.status==='revogado';
