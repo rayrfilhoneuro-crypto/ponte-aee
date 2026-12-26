@@ -1159,10 +1159,40 @@ function viewCaa(){const c=caaS(),pr=c.modo==='prancha';const al=alunosVis();con
 /* ---------- v11: verificação por link e arquivo original ---------- */
 const BASE=()=>location.origin+location.pathname;
 const verLink=c=>BASE()+'#verificar'+(c?'/'+c:'');
-function rotaVer(){const m=(location.hash||'').match(/^#verificar\/([A-Za-z0-9-]+)/);const q=(m?m[1]:S.verQ||'').toUpperCase();if(!q)return false;S.verQ=q;S.fil.vcod=q;const d=S.db.rels.find(r=>r.codigo===q);S.ver=d?{doc:d}:{nf:true,q,link:true};S.view='verificar';return true}
+function rotaVer(){const m=(location.hash||'').match(/^#verificar\/([A-Za-z0-9-]+)/);const q=(m?m[1]:S.verQ||'').toUpperCase();if(!q)return false;S.verQ=q;S.fil.vcod=q;const d=S.db.rels.find(r=>r.codigo===q);S.view='verificar';if(d)S.ver={doc:d};else verNuvem(q,{link:true});return true}
 function arqDB(){return new Promise((res,rej)=>{if(typeof indexedDB==='undefined')return rej(new Error('sem IndexedDB'));const q=indexedDB.open('ponteaee-arquivos',1);q.onupgradeneeded=()=>q.result.createObjectStore('f');q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})}
 async function arqPut(k,file){const d=await arqDB();return new Promise((res,rej)=>{const t=d.transaction('f','readwrite');t.objectStore('f').put({blob:file,name:file.name,type:file.type},k);t.oncomplete=()=>res(true);t.onerror=()=>rej(t.error)})}
 async function arqGet(k){const d=await arqDB();return new Promise((res,rej)=>{const q=d.transaction('f').objectStore('f').get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>rej(q.error)})}
+
+/* ---------- v12: verificação em qualquer aparelho (Firestore, só código, tipo, escola e data) ---------- */
+const NUVEM='https://firestore.googleapis.com/v1/projects/ponte-aee/databases/(default)/documents/verif';
+const fsStr=o=>{const f={};for(const k in o)if(o[k]!=null)f[k]={stringValue:String(o[k])};return {fields:f}};
+const fsObj=d=>{const o={};const f=(d&&d.fields)||{};for(const k in f)o[k]=f[k].stringValue;return o};
+const hexAleat=n=>{const b=new Uint8Array(n);crypto.getRandomValues(b);return [...b].map(x=>x.toString(16).padStart(2,'0')).join('')};
+function nuvemReg(r){const a=aluno(r.aluno),R=S.db.rede||REDE_PADRAO;const e=r.esc||(a&&a.escola);
+ return {tipo:String(r.tipo).slice(0,120),escola:(e?esco(e).nome:'').slice(0,160)||'Não informada',rede:(R.sec+', '+R.pref.replace('Prefeitura Municipal de ','')).slice(0,200),data:(r.assinaturas.find(s=>s.tipo==='autor')?.quando||agora()).slice(0,10),hash:r.hash,status:'valido'}}
+async function nuvemEnviar(r){if(!r||!r.codigo||!r.hash)return;try{if(!r.chave)r.chave=hexAleat(16);const reg=Object.assign(nuvemReg(r),{rk:await sha256(r.chave)});
+ const res=await fetch(NUVEM+'?documentId='+encodeURIComponent(r.codigo),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fsStr(reg))});
+ if(res.ok)r.nuvem='ok';else if(res.status===409){const g=await nuvemLer(r.codigo);r.nuvem=g&&g.hash===r.hash?'ok':'erro'}else r.nuvem=res.status>=500?'pend':'erro'}catch(e){r.nuvem='pend'}
+ if(r.status==='Revogado'&&r.nuvem==='ok')await nuvemRevogar(r);save()}
+async function nuvemRevogar(r){if(r.nuvem!=='ok'||!r.chave){if(r.nuvem!=='erro')r.nuvem='pend';return}try{const q=['status','revogado','chave'].map(k=>'updateMask.fieldPaths='+k).join('&')+'&currentDocument.exists=true';
+ const res=await fetch(NUVEM+'/'+encodeURIComponent(r.codigo)+'?'+q,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(fsStr({status:'revogado',revogado:String(r.revogado||agora()).slice(0,10),chave:r.chave}))});
+ r.nuvemRev=res.ok?'ok':'pend'}catch(e){r.nuvemRev='pend'}save()}
+async function nuvemLer(c){const res=await fetch(NUVEM+'/'+encodeURIComponent(c));if(res.status===404||res.status===403)return null;if(!res.ok)throw new Error('http '+res.status);return fsObj(await res.json())}
+function nuvemPendentes(){if(!S.db||!online())return;for(const r of S.db.rels){if(r.nuvem==='pend')nuvemEnviar(r);else if(r.nuvem==='ok'&&r.status==='Revogado'&&r.nuvemRev!=='ok')nuvemRevogar(r)}}
+let verBusca='';
+async function verNuvem(q,extra){if(verBusca===q)return;verBusca=q;S.ver=Object.assign({busca:true,q},extra||{});render();
+ let rec=null,erro=false;try{rec=await nuvemLer(q)}catch(e){erro=true}verBusca='';
+ if(S.verQ&&S.verQ!==q&&!(extra&&extra.arq))return;
+ if(rec&&extra&&extra.arq&&rec.hash!==extra.h)rec=null;
+ S.ver=rec?{nuvem:Object.assign({codigo:q},rec)}:Object.assign({nf:true,q,erro},extra||{});render()}
+function verifNuvem(d){const rev=d.status==='revogado';
+ const seal=rev?'<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="2"/><path d="m22 22 20 20M42 22 22 42" stroke="#fff" stroke-width="4" stroke-linecap="round"/></svg>':'<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" fill="none" stroke="#b8964a" stroke-width="2"/><circle cx="32" cy="32" r="23" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1"/><path d="m21 33 8 8 15-17" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+ const fx=[['Documento',d.tipo],['Emitido por',d.rede||''],['Unidade',d.escola],['Data da assinatura',fd(d.data)],['Situação',rev?'Revogado em '+fd(d.revogado):'Válido']];
+ return '<section class="vres'+(rev?' no':'')+'" role="status"><div class="vh">'+seal+'<div><h2>'+(rev?'Documento revogado':'Documento autêntico')+'</h2><p>Código <code style="color:#fff;background:rgb(255 255 255/.12)">'+esc(d.codigo)+'</code> conferido em '+fd(hoje())+'</p></div></div><div class="vb"><div><dl class="facts">'+fx.map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl></div><div><span class="eyebrow">Registro de verificação</span><p>Este código foi registrado pela Ponte AEE no momento da assinatura. Para proteger o estudante, a internet guarda só o código, o tipo de documento, a escola, a data e o resumo criptográfico. O conteúdo e os nomes ficam com quem emitiu.</p><p class="muted" style="margin-top:14px;word-break:break-all"><b>Resumo criptográfico</b><br><code>SHA-256 '+esc(d.hash)+'</code></p></div></div><div class="fund">Confira se o código e a data impressos no documento são os mesmos desta página. Assinatura eletrônica registrada nos termos da Lei nº 14.063/2020. Nenhum dado pessoal do estudante é mostrado aqui, conforme a Lei nº 13.709/2018.</div></section>'}
+const NV_TXT={ok:'conferível em qualquer aparelho',pend:'registro da verificação aguardando internet',erro:'verificação registrada só neste aparelho'};
+const nuvemTag=r=>'<span id="nv-'+r.id+'" class="muted"> · '+esc(NV_TXT[r.nuvem]||'conferível só neste aparelho')+'</span>';
+function nuvemAtualizaTag(r){const el=document.getElementById('nv-'+r.id);if(el)el.textContent=' · '+(NV_TXT[r.nuvem]||'conferível só neste aparelho')}
 
 /* ---------- Views ---------- */
 const V={};V.escolas=viewEscolas;V.perfil=viewPerfil;V.avisos=viewAvisos;V.caa=viewCaa;
@@ -1280,7 +1310,7 @@ V.relatorios=()=>{const ids=visIds();const rs=S.db.rels.filter(r=>ids.has(r.alun
  (rs.length?'':'<div class="panel"><p><b>Para testar:</b> toque em Novo relatório, escolha o Davi e o Relatório semestral do AEE, revise e assine. Depois abra Verificar documento e cole o código.</p></div>')+tabelaRels(rs)};
 
 V.verificar=()=>{const r=S.ver;let res='';
- if(r){if(r.nf)res='<div class="verif nf" role="status"><h2>Documento não encontrado</h2><p>Nenhum documento da rede tem '+(r.arq?'um arquivo idêntico a este':'o código '+esc(r.q))+'. Confira se o código foi digitado certo ou se o arquivo foi alterado.</p>'+(r.link?'<p><b>Abriu pelo QR Code em outro aparelho?</b> Nesta versão de teste, cada documento fica guardado só no celular ou computador onde foi assinado. Para o QR Code funcionar em qualquer aparelho, a Ponte AEE precisa guardar o código de verificação na internet.</p>':'')+'</div>';
+ if(r){if(r.busca)res='<div class="verif" role="status"><h2>Conferindo o código</h2><p>Buscando '+esc(r.q)+' no registro de verificação da Ponte AEE.</p></div>';else if(r.nuvem)res=verifNuvem(r.nuvem);else if(r.nf&&r.erro)res='<div class="verif nf" role="status"><h2>Sem conexão para conferir</h2><p>Não consegui consultar o registro de verificação agora. Confira a internet e toque em Verificar de novo.</p></div>';else if(r.nf)res='<div class="verif nf" role="status"><h2>Documento não encontrado</h2><p>Nenhum documento da rede tem '+(r.arq?'um arquivo idêntico a este':'o código '+esc(r.q))+'. Confira se o código foi digitado certo ou se o arquivo foi alterado.</p>'+(r.link?'<p>Documentos assinados antes de 26/12/2026, ou assinados sem internet e ainda não enviados, só podem ser conferidos no aparelho onde foram assinados.</p>':'')+'</div>';
   else res=verifRes(r.doc)}
  return '<h1>Verificar a autenticidade de um documento</h1><p class="lead">Esta é a página pública que o QR Code abre. Ela mostra só se o documento é autêntico, quem assinou e quando, com as iniciais do estudante e nenhum conteúdo.</p>'+
  '<div class="grid2"><form class="card" data-s="verificar"><h2>Pelo código</h2><label for="vcod">Código impresso no rodapé</label><input id="vcod" name="q" placeholder="PA-0000-0000-00" value="'+esc(S.fil.vcod||'')+'" autocomplete="off"><button class="b p" style="margin-top:12px">Verificar</button></form>'+
@@ -1457,7 +1487,7 @@ function verRel(id){const r=S.db.rels.find(x=>x.id===id);if(!r)return;const me=P
  const podeContra=r.status==='Assinado'&&(['sec','coord'].includes(S.perfil)||(S.perfil==='aee'&&termo))&&!r.assinaturas.some(s=>s.nome===me.user);
  const podeRev=r.status==='Assinado'&&['sec','aee'].includes(S.perfil);
  log('Abriu documento',r.tipo+', '+(aluno(r.aluno)?.nome||''));
- modal('<h2>'+esc(r.tipo)+'</h2><p class="muted">'+tagSt(r.status)+' '+(r.codigo?'código <code>'+esc(r.codigo)+'</code>':'')+'</p><div class="docx"><div>'+docHTML(r)+'</div><aside class="side2"><div class="card"><span class="eyebrow">Trilha de auditoria</span><h3 style="margin:0 0 6px">Histórico do documento</h3>'+trilha(r)+'</div></aside></div><div class="row">'+
+ modal('<h2>'+esc(r.tipo)+'</h2><p class="muted">'+tagSt(r.status)+' '+(r.codigo?'código <code>'+esc(r.codigo)+'</code>'+nuvemTag(r):'')+'</p><div class="docx"><div>'+docHTML(r)+'</div><aside class="side2"><div class="card"><span class="eyebrow">Trilha de auditoria</span><h3 style="margin:0 0 6px">Histórico do documento</h3>'+trilha(r)+'</div></aside></div><div class="row">'+
  (podeAss?'<button class="b" data-a="edit-rel" data-id="'+r.id+'">Editar</button><button class="b p" data-a="assinar" data-id="'+r.id+'">Assinar</button>':'')+
  (podeEnv&&r.status==='Rascunho'?'<button class="b" data-a="edit-rel" data-id="'+r.id+'">Editar</button><button class="b p" data-a="termo-enviar" data-id="'+r.id+'">Enviar à família</button>':'')+(podeEnv&&r.status==='Aguardando família'?'<button class="b" data-a="termo-link" data-id="'+r.id+'">Ver link</button><button class="b p" data-a="fam-assinar" data-id="'+r.id+'" data-m="papel">Registrar assinatura em papel</button>':'')+(S.perfil==='fam'&&r.status==='Aguardando família'?'<button class="b p" data-a="fam-assinar" data-id="'+r.id+'">Ler e assinar</button>':'')+
  (podeContra?'<button class="b p" data-a="contra" data-id="'+r.id+'">Contra-assinar como '+esc(me.funcao.toLowerCase())+'</button>':'')+
@@ -1472,7 +1502,7 @@ async function assinar(id,modo,quiet){const r=S.db.rels.find(x=>x.id===id),me=P(
  r.assinaturas.push(Object.assign({nome:pr?nomeTrat(pr,me.user):me.user,funcao:me.funcao,registro:pr?[pr.registro,pr.regprof].filter(Boolean).join(', '):'',quando:agora(),tipo:modo},pr&&pr.docForm!==false&&(pr.formList||[]).length?{formacao:pr.formList[pr.formList.length-1]}:{},pr&&pr.rubrica?{rubrica:pr.rubrica}:{}));
  if(modo!=='contra'){if(!r.externo){const canon=JSON.stringify({tipo:r.tipo,aluno:r.aluno,conteudo:r.conteudo,autor:r.autor,criado:r.criado});r.hash=await sha256(canon)}r.codigo=codigoDe(r.hash);r.status='Assinado';r.num=r.num||numDoc(r)}
  if(r.enc&&modo!=='contra'){const e=S.db.encs.find(x=>x.id===r.enc);if(e){e.relId=r.id;if(e.status==='Rascunho'){e.status='Enviado';e.criado=hoje();e.hist.push({q:hoje(),st:'Enviado',quem:me.user})}}}
- log(modo==='contra'?'Contra-assinou documento':'Assinou documento',r.tipo+', '+aluno(r.aluno).nome);save();if(quiet)return;render();verRel(id);toast(modo==='contra'?'Contra-assinatura registrada.':'Documento assinado. Código '+r.codigo+'.')}
+ log(modo==='contra'?'Contra-assinou documento':'Assinou documento',r.tipo+', '+aluno(r.aluno).nome);if(modo!=='contra'){r.nuvem='pend';nuvemEnviar(r).then(()=>nuvemAtualizaTag(r))}save();if(quiet)return;render();verRel(id);toast(modo==='contra'?'Contra-assinatura registrada.':'Documento assinado. Código '+r.codigo+'.')}
 
 /* ---------- Formulários (modais) ---------- */
 function enviarForm(alunoId,modeloId){const al=alunosVis();
@@ -1679,10 +1709,10 @@ document.addEventListener('change',async ev=>{const t=ev.target;if(['caa-a','caa
  if(t.id==='perfil'){S.perfil=t.value;S.fil={};fechar();go(S.view==='ficha'?P().nav[0]:S.view);return}
  if(t.dataset.a2==='atend-al'){$('#na-objs').innerHTML=objsBox(t.value);return}
  if(t.dataset.a2==='enc-al'){$('#ne-rast').innerHTML=rastBox(t.value,[]);return}
- if(t.id==='varq'&&t.files[0]){const h=await sha256(await t.files[0].arrayBuffer());const d=S.db.rels.find(r=>r.hash===h);S.ver=d?{doc:d}:{nf:true,arq:true};render()}});
+ if(t.id==='varq'&&t.files[0]){const h=await sha256(await t.files[0].arrayBuffer());const d=S.db.rels.find(r=>r.hash===h);if(d){S.ver={doc:d};render()}else verNuvem(codigoDe(h),{arq:true,h})}});
 document.addEventListener('input',ev=>{const t=ev.target;if(t.id==='caa-t'){const c=caaS();if(c.modo==='prancha')c.tit=t.value;else c.rtit=t.value;const h=$('.caapv .caat');if(h)h.textContent=t.value;return}if(t.dataset&&t.dataset.caal!=null){const c=caaS(),l=c.modo==='prancha'?c.sel:c.rot,x=l[+t.dataset.caal];if(x){x.l=t.value;const pv=$('.caapv .doc.caa');if(pv)pv.innerHTML=c.modo==='prancha'?caaBoard(c):caaRot(c)}return}if(t.id==='pf-b'){const c=$('#pf-bc');if(c)c.textContent=t.value.length}if(t.id==='pf-n'||t.id==='pf-tr'){const pv=$('#pf-prev');if(pv)pv.textContent=(($('#pf-tr')?.value||'')+' '+($('#pf-n')?.value||'')).trim()}});
 document.addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches&&ev.target.matches('.who[data-a]')){ev.preventDefault();go('perfil')}});
-window.addEventListener('online',()=>{netBar();sincronizar()});window.addEventListener('offline',()=>netBar());
+window.addEventListener('online',()=>{netBar();sincronizar();nuvemPendentes()});window.addEventListener('offline',()=>netBar());
 document.addEventListener('submit',async ev=>{const f=ev.target;if(!f.dataset.s)return;ev.preventDefault();const fd_=new FormData(f),g=k=>(fd_.get(k)||'').toString().trim(),id=f.dataset.id,db=S.db,acao=ev.submitter?.value;
  switch(f.dataset.s){
  case 'estudo':{const e=db.estudos[id]||{};ESTUDO.forEach(([k])=>e[k]=g(k));e.data=hoje();if(acao==='final')e.status='Finalizado';else e.status=e.status||'Rascunho';db.estudos[id]=e;log(acao==='final'?'Finalizou estudo de caso':'Editou estudo de caso',aluno(id).nome);render();toast('Estudo de caso salvo.');break}
@@ -1697,7 +1727,7 @@ document.addEventListener('submit',async ev=>{const f=ev.target;if(!f.dataset.s)
   if(!r){r={id:uid('r'),tipo:g('tipo'),aluno:g('aluno'),autor:P().user,criado:agora(),status:'Rascunho',assinaturas:[],conteudo:cont};if(S.relCtx&&S.relCtx.enc&&r.tipo==='Ficha de encaminhamento'&&S.relCtx.al===r.aluno)r.enc=S.relCtx.enc;db.rels.push(r);log('Criou relatório',r.tipo+', '+aluno(r.aluno).nome)}else{r.conteudo=cont;log('Editou rascunho',r.tipo)}
   render();if(acao==='assinar')pedirSenha(r.id,'autor');else if(acao==='enviar')termoEnviar(r);else{fechar();toast('Rascunho salvo em Relatórios.')}break}
  case 'senha':{if(g('pw').length<4)break;const ev_=g('esc');if(f.dataset.m==='lote'){const ds=fd_.getAll('doc');for(const d of ds){if(ev_)db.rels.find(x=>x.id===d).esc=ev_;await assinar(d,'autor',true)}fechar();render();toast(pl(ds.length,'documento assinado','documentos assinados')+'.');break}if(ev_&&f.dataset.m!=='contra')db.rels.find(x=>x.id===id).esc=ev_;await assinar(id,f.dataset.m);break}
- case 'revogar':{const r=db.rels.find(x=>x.id===id);r.status='Revogado';r.motivo=g('mot');r.revogado=agora();log('Revogou documento',r.tipo+', '+aluno(r.aluno).nome);render();verRel(id);break}
+ case 'revogar':{const r=db.rels.find(x=>x.id===id);r.status='Revogado';r.motivo=g('mot');r.revogado=agora();nuvemRevogar(r);log('Revogou documento',r.tipo+', '+aluno(r.aluno).nome);render();verRel(id);break}
  case 'selar':{const file=f.querySelector('#sf').files[0];if(!file)break;const h=await sha256(await file.arrayBuffer());const r={id:uid('r'),tipo:'PDF externo selado',externo:true,aluno:g('aluno'),autor:P().user,criado:agora(),status:'Rascunho',assinaturas:[],hash:h,conteudo:[{t:'Arquivo',x:file.name+' ('+Math.max(1,Math.round(file.size/1024))+' KB)'},{t:'Descrição',x:g('desc')}]};db.rels.push(r);try{await arqPut(r.id,file);r.temArq=true}catch(e){}log('Selou PDF externo',file.name);await assinar(r.id,'autor');break}
  case 'enviar':{const al=aluno(g('aluno')),m=db.modelos.find(x=>x.id===g('modelo'));const fam=m.para==='Família';const fm={id:uid('f'),modelo:m.id,aluno:al.id,dest:g('dest')||(fam?al.resp:al.regente),tipo:m.para,enviado:hoje(),prazo:g('prazo'),status:'Aguardando',token:Math.random().toString(36).slice(2,8),respostas:null};db.forms.push(fm);log('Enviou formulário',m.titulo+' sobre '+al.nome);render();linkForm(fm);break}
  case 'resposta':{const fm=db.forms.find(x=>x.id===id),m=db.modelos.find(x=>x.id===fm.modelo);fm.respostas=m.anam||m.est?[]:m.perguntas.map((q,i)=>g('q'+i));if(m.anam)fm.anamR=anamLer(fd_);if(m.est)fm.estR=qLer(m.est,fd_);fm.status='Respondido';fm.respondido=hoje();
@@ -1732,7 +1762,7 @@ document.addEventListener('submit',async ev=>{const f=ev.target;if(!f.dataset.s)
  case 'escola':{const e=esco(id);['nome','inep','dir','tel','end'].forEach(k=>e[k]=g(k));if(!e.nome)e.nome='Escola';log('Atualizou dados da escola',e.nome);render();toast('Dados da escola salvos.');break}
  case 'tema':{db.rede.tema=g('tema')||'marinho';log('Mudou as cores da rede',TEMAS[db.rede.tema].nome);render();toast('Cores aplicadas: '+TEMAS[db.rede.tema].nome+'.');break}
  case 'rede':{['pref','sec','coord','cidade','uf','end','tel'].forEach(k=>db.rede[k]=g(k));log('Atualizou identidade dos documentos',db.rede.pref);render();toast('Cabeçalho e rodapé atualizados em todos os documentos.');break}
- case 'verificar':{const q=g('q').toUpperCase();S.fil.vcod=q;const d=db.rels.find(r=>r.codigo===q);S.verQ='';S.ver=d?{doc:d}:{nf:true,q};render();break}
+ case 'verificar':{const q=g('q').toUpperCase();S.fil.vcod=q;const d=db.rels.find(r=>r.codigo===q);S.verQ='';if(d){S.ver={doc:d};render()}else verNuvem(q);break}
  }});
 addEventListener('hashchange',()=>{if(/^#verificar\//.test(location.hash)){S.verQ='';if(rotaVer()){render();return}}const v=location.hash.slice(1);if(v&&v!==S.view&&NOMES[v])go(v)});
 
@@ -1742,7 +1772,7 @@ function start(d){
  if(!st){try{st=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){st=null}}
  S.db=st&&st.db&&st.db.v===3?st.db:seed();S.perfil=(st&&PERFIS[st.perfil])?st.perfil:'aee';
  const v=location.hash.slice(1);S.view=NOMES[v]&&v!=='ficha'?v:P().nav[0];if(!P().nav.includes(S.view))S.view=P().nav[0];rotaVer();
- render();Promise.resolve(seedDocs()).then(()=>{if(S.verQ&&rotaVer())render()})}
+ render();Promise.resolve(seedDocs()).then(()=>{if(S.verQ&&rotaVer())render();nuvemPendentes()})}
 window.ponteReset=async()=>{S.db=seed();S.fil={};S.ver=null;render();await seedDocs()};
 const h=window.claude?.hot;
 try{h?.snapshot?.(()=>({db:S.db,perfil:S.perfil}))}catch(e){}
